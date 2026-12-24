@@ -1,0 +1,33 @@
+# 亮色 / 暗色两套主题：右上角 ⋮ → Settings 里切换，默认跟随系统
+[theme]
+baseRadius = "0.75rem"
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#1f3a68"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f9"
+textColor = "#14181f"
+borderColor = "#e5e8ee"
+
+[theme.light.sidebar]
+backgroundColor = "#f6f7fa"
+
+[theme.dark]
+primaryColor = "#6b9cf0"
+backgroundColor = "#0f141d"
+secondaryBackgroundColor = "#1a2230"
+textColor = "#e6e9ef"
+borderColor = "#2a3445"
+
+[theme.dark.sidebar]
+backgroundColor = "#131a25"
+
+[server]
+address = "localhost"   # 只在本机访问
+
+[client]
+toolbarMode = "viewer"  # 隐藏右上角的 Deploy 按钮
+
+[browser]
+gatherUsageStats = false

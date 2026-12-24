@@ -1,0 +1,26 @@
+{
+  "ratings": {
+    "n_prior": 15,
+    "shrink": 0.6,
+    "pace_shrink": 0.8,
+    "lg_prior_games": 100
+  },
+  "formula": {
+    "slope": 0.99442288512252,
+    "hca": 2.261333219843481,
+    "total_bias": 2.7585071401777115,
+    "sigma": 13.335931181020223
+  },
+  "elo": {
+    "k": 15,
+    "hca": 50,
+    "carryover": 0.75,
+    "mean": 1505.0,
+    "elo_per_point": 23.320640769776617
+  },
+  "adjusted": {
+    "half_life": 1000000.0,
+    "prior_games": 5,
+    "shrink": 0.4
+  }
+}

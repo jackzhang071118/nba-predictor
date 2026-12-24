@@ -1,0 +1,128 @@
+{
+  "k": 6,
+  "silhouette": 0.1250231259291882,
+  "clusters": [
+    {
+      "id": 0,
+      "old": 4,
+      "name": "无球跑位 + 空切型",
+      "high": {
+        "PT_OffScreen": 3.33,
+        "PT_Cut": 2.31,
+        "AST_RATE": 2.04,
+        "FG3A_RATE": 0.93
+      },
+      "low": {
+        "PT_PRRollMan": -1.46,
+        "PT_PRBallHandler": -1.38,
+        "RIM_RATE": -0.93
+      }
+    },
+    {
+      "id": 1,
+      "old": 0,
+      "name": "快攻 + 快节奏型",
+      "high": {
+        "PT_Transition": 1.26,
+        "PACE": 1.13,
+        "RIM_RATE": 0.69,
+        "PT_Spotup": 0.58
+      },
+      "low": {
+        "MID_RATE": -0.85,
+        "PT_PRBallHandler": -0.52,
+        "PT_Postup": -0.5
+      }
+    },
+    {
+      "id": 2,
+      "old": 2,
+      "name": "背身 + 空切型",
+      "high": {
+        "PT_Postup": 1.1,
+        "PT_Cut": 1.07,
+        "ORB_PCT": 0.75,
+        "AST_RATE": 0.61
+      },
+      "low": {
+        "PT_PRBallHandler": -0.89,
+        "FG3A_RATE": -0.74,
+        "PT_Spotup": -0.53
+      }
+    },
+    {
+      "id": 3,
+      "old": 3,
+      "name": "中投 + 挡拆顺下型",
+      "high": {
+        "MID_RATE": 0.83,
+        "PT_PRRollMan": 0.62,
+        "PT_Postup": 0.41,
+        "PT_Spotup": 0.38
+      },
+      "low": {
+        "RIM_RATE": -0.82,
+        "PT_Transition": -0.65,
+        "PACE": -0.58
+      }
+    },
+    {
+      "id": 4,
+      "old": 5,
+      "name": "手递手 + 挡拆持球型",
+      "high": {
+        "PT_Handoff": 0.83,
+        "PT_PRBallHandler": 0.57,
+        "FG3A_RATE": 0.52,
+        "PT_Spotup": 0.34
+      },
+      "low": {
+        "PT_Postup": -0.86,
+        "MID_RATE": -0.73,
+        "PT_Isolation": -0.5
+      }
+    },
+    {
+      "id": 5,
+      "old": 1,
+      "name": "单打 + 造犯规型",
+      "high": {
+        "PT_Isolation": 0.8,
+        "FTA_RATE": 0.69,
+        "PT_PRBallHandler": 0.39,
+        "ORB_PCT": 0.29
+      },
+      "low": {
+        "AST_RATE": -0.96,
+        "PT_Spotup": -0.72,
+        "PT_Handoff": -0.44
+      }
+    }
+  ],
+  "map_axes": [
+    {
+      "neg": [
+        "挡拆持球",
+        "中投",
+        "单打"
+      ],
+      "pos": [
+        "团队传球",
+        "空切",
+        "快攻"
+      ]
+    },
+    {
+      "neg": [
+        "冲框",
+        "三分",
+        "造犯规"
+      ],
+      "pos": [
+        "中投",
+        "空切",
+        "无球跑位"
+      ]
+    }
+  ]
+}

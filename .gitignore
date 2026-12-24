@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# 从 NBA 官方接口拉的数据和中间结果，用 src/fetch*.py 重新生成
+data/raw/
+data/processed/

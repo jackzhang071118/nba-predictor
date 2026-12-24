@@ -1,0 +1,11 @@
+adjustText==1.4.0
+matplotlib==3.11.2
+nba_api==1.12.0
+numpy==2.5.5
+pandas==3.1.2
+pdfplumber==0.11.11
+plotly==7.2.0
+scikit-learn==1.10.0
+scipy==1.18.1
+streamlit==1.68.0
+tabulate==0.10.0
