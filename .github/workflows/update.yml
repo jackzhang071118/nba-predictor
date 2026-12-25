@@ -1,0 +1,45 @@
+# 自动更新网站：比赛日每半小时读一次最新的官方伤病报告和比分，重新预测，有变化就发布
+name: 自动更新
+on:
+  schedule:                        # 时间是 UTC
+    - cron: "7,37 15-23 * * *"     # 美东（冬令时）10:07 – 18:37
+    - cron: "7,37 0-3 * * *"       # 美东 19:07 – 22:37
+    - cron: "23 10 * * *"          # 美东 5:23，收前一晚的比赛结果
+  workflow_dispatch:               # 也可以在 Actions 页面手动跑
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      NBA_SOURCE: espn             # stats.nba.com 会挡云服务器，比赛结果改从 ESPN 拿
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: 安装依赖
+        run: |
+          grep -E "^(numpy|pandas|scipy|scikit-learn|pdfplumber)==" requirements.txt > /tmp/req.txt
+          pip install -q -r /tmp/req.txt
+      - name: 补上最新比赛
+        run: python src/fetch_espn.py
+      - name: 读伤病报告，重新预测
+        run: python src/export_site.py --if-changed
+      - name: 有变化就发布
+        run: |
+          if git diff --quiet docs/data.json; then echo "没有变化"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data.json data
+          git commit -q -m "自动更新 $(TZ=America/New_York date '+%F %H:%M') 美东"
+          git pull -q --rebase
+          git push -q

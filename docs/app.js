@@ -47,6 +47,18 @@ function tags(g) {
   if (g.neutral) t.push('中立场');
   return t.join(' · ');
 }
+/* 卡片上的伤病：只列场均 15 分钟以上的，按上场时间排，每类最多 3 个 */
+function hurt(g) {
+  const last = n => n.replace(/ (Jr\.?|Sr\.?|I{2,3}|IV)$/, '').split(' ').slice(1).join(' ') || n;
+  return [g.away, g.home].map((a, i) => {
+    const L = g.inj[i].filter(p => p[3] >= 15), part = (label, test) => {
+      const x = L.filter(p => test.includes(p[1]));
+      return x.length ? `<em class="${label === '缺阵' ? 'out' : 'gtd'}">${label}</em> ${x.slice(0, 3).map(p => esc(last(p[0]))).join('、')}${x.length > 3 ? ` 等 ${x.length} 人` : ''}` : '';
+    };
+    const t = [part('缺阵', ['缺阵', '大概率缺阵']), part('成疑', ['出战成疑'])].filter(Boolean).join('　');
+    return t && `<b>${D.teams[a].zh}</b> ${t}`;
+  }).filter(Boolean);
+}
 function card(g, sim) {
   const foot = [];
   if (g.actual) {
@@ -54,10 +66,7 @@ function card(g, sim) {
     foot.push(`实际 <b>${g.actual[0]} : ${g.actual[1]}</b> <span class="${ok ? 'ok">猜对' : 'ng">猜错'}</span>`);
   }
   if (sim) foot.push(`模型预测 ${g.pts.map(Math.round).join(' : ')}`);
-  [g.away, g.home].forEach((a, i) => {
-    const out = g.inj[i].filter(x => x[2] <= -.3).slice(0, 2);
-    if (out.length) foot.push(`<b>${D.teams[a].zh}</b> ${out.map(x => `${esc(x[0])}（${esc(x[1])}）`).join('、')}`);
-  });
+  foot.push(...hurt(g));
   const tag = g.detail ? `a href="#/game/${g.id}"` : 'div';
   return `<${tag} class="game${sim && sim.upset ? ' hot' : ''}"><div class="meta"><b>${when(g)}</b><span>${sim && sim.upset ? '<em>爆冷</em>' : tags(g)}</span></div>
     ${row(g, sim ? sim.pts : g.pts)}${bar(g.p)}${foot.length ? `<p class="foot">${foot.join('<br>')}</p>` : ''}</${tag.split(' ')[0]}>`;
@@ -71,7 +80,11 @@ function home() {
   const rel = {[-1]: '昨天', 0: '今天', 1: '明天'}[Math.round((Date.parse(day) - Date.parse(today)) / 864e5)];
   let note = '比分是看好的一方赢的话通常的比分，横条是两队胜率。';
   if (luck) note = `随机模拟的结果，这一组爆冷 ${sims.filter(s => s.upset).length} 场；按胜率算，平均会爆冷 ${games.reduce((s, g) => s + Math.min(g.p, 1 - g.p), 0).toFixed(1)} 场。`;
-  else if (games.some(g => !g.actual && g.detail && !g.detail.covered)) note += '有的比赛伤病报告还没出，先按全员能上场算。';
+  else if (games.some(g => !g.actual && g.cov)) {
+    const n = games.filter(g => !g.actual && g.cov).flatMap(g => g.cov), ok = n.filter(Boolean).length;
+    note += ok === n.length ? `伤病已经算进去了，按 ${D.report} 的官方报告。`
+      : (ok ? `伤病按 ${D.report} 的官方报告算；还没交报告的球队，` : '这天的官方伤病报告还没出，') + '先列最近一次报告里的伤员，没有算进胜率。报告一出会自动更新。';
+  }
   main.innerHTML = `<div class="top"><div><h1>${md(day)} ${dayName(day)}</h1><p>${rel ? rel + ' · ' : ''}${games.length} 场比赛 · 美东时间</p></div>
     <div class="luck"><button id="luck" type="button" aria-pressed="${luck}">爆冷模式</button>${luck ? `<label>种子<input id="seed" type="number" min="0" step="1" value="${seed}"></label><button id="again" type="button">再来一次</button>` : ''}</div></div>
     <div class="days">${D.days.map(d => `<button type="button" data-day="${d.date}" aria-pressed="${d.date === day}"><b>${+d.date.slice(5, 7)}/${+d.date.slice(8)}</b>${d.date === today ? '今天' : dayName(d.date)}</button>`).join('')}</div>
@@ -125,13 +138,16 @@ function game(id) {
   if (!g || !g.detail) { location.hash = '#/'; return; }
   day = d.date;
   const x = g.detail, H = D.teams[g.home].zh, A = D.teams[g.away].zh;
-  const inj = (i, name) => `<div><b>${name}</b>${g.inj[i].length ? `<table>${g.inj[i].map(p => `<tr><td>${esc(p[0])}</td><td>${esc(p[1])}</td><td>${sign(p[2])} 分</td></tr>`).join('')}</table>` : '<p class="note">没有影响明显的伤病</p>'}</div>`;
+  const cov = g.cov || [x.covered, x.covered], src = g.src || [], known = cov[0] || cov[1] || g.inj[0].length || g.inj[1].length;
+  const inj = (i, name) => `<div><b>${name}</b>${cov[i] ? '' : `<span class="old">${src[i] ? `${md(src[i])}的报告，还没算进胜率` : '报告还没出'}</span>`}${g.inj[i].length
+    ? `<table class="inj">${g.inj[i].map(p => `<tr><td>${esc(p[0])}</td><td>${esc(p[1])}${p.length > 3 && p[2] ? `<i>${esc(p[2])}</i>` : ''}</td><td>${p.length > 3 ? (p[4] == null ? '' : sign(p[4]) + ' 分') : sign(p[2]) + ' 分'}</td></tr>`).join('')}</table>`
+    : '<p class="note">没有伤员</p>'}</div>`;
   main.innerHTML = `<a class="back" href="#/">← ${md(day)}的比赛</a>
     <section class="game big"><div class="meta"><b>${when(g)}</b><span>${tags(g) || H + '主场'}</span></div>${row(g, g.pts)}${bar(g.p)}
-    <p class="foot">${g.actual ? `实际比分 <b>${g.actual.join(' : ')}</b>。` : ''}比分是${g.p >= .5 ? H : A}赢的话通常的比分。算上两种可能，平均分差是 ${Math.abs(g.m).toFixed(1)} 分，总分约 ${Math.round(g.t)}。${x.covered ? '' : '伤病报告还没出，先按全员能上场算。'}</p></section>
+    <p class="foot">${g.actual ? `实际比分 <b>${g.actual.join(' : ')}</b>。` : ''}比分是${g.p >= .5 ? H : A}赢的话通常的比分。算上两种可能，平均分差是 ${Math.abs(g.m).toFixed(1)} 分，总分约 ${Math.round(g.t)}。${cov[0] && cov[1] ? '' : '官方伤病报告还没出齐，没交的球队先按全员能上场算。'}</p></section>
     <div class="trio">${[['公式模型', x.pf], ['Elo', x.pe], ['逐回合模拟', x.ps]].map(([k, p]) => `<div class="panel"><b>${p == null ? '—' : pct(p)}</b><span>${k}给${H}的胜率</span></div>`).join('')}</div>
-    <div class="${x.covered ? 'two' : ''}">${x.hist ? `<section class="panel"><h2>模拟 1 万场，谁赢多少分</h2>${hist(g)}<p class="note">八成的情况下，${A}得 ${x.range[0].join('–')} 分，${H}得 ${x.range[1].join('–')} 分。加时概率 ${pct(x.ot, 1)}。模拟没有算伤病。</p></section>` : ''}
-    ${x.covered ? `<section class="panel"><h2>伤病影响</h2>${inj(0, A)}<br>${inj(1, H)}</section>` : ''}</div>${compare(g.away, g.home)}`;
+    <div class="${known ? 'two' : ''}">${x.hist ? `<section class="panel"><h2>模拟 1 万场，谁赢多少分</h2>${hist(g)}<p class="note">八成的情况下，${A}得 ${x.range[0].join('–')} 分，${H}得 ${x.range[1].join('–')} 分。加时概率 ${pct(x.ot, 1)}。模拟没有算伤病。</p></section>` : ''}
+    ${known ? `<section class="panel"><h2>伤病</h2>${inj(0, A)}<br>${inj(1, H)}${cov[0] || cov[1] ? '<p class="note">分数是少了这个人，球队大约差几分。没写分数的影响很小，或者已经缺阵很久，球队最近的成绩里本来就没有他。</p>' : ''}</section>` : ''}</div>${compare(g.away, g.home)}`;
 }
 
 /* ---------- 两队对比 ---------- */
@@ -187,7 +203,7 @@ function model() {
     <div class="trio"><div class="panel"><b>${pct(last.acc, 1)}</b><span>回测猜对（按实际出场名单）</span></div><div class="panel"><b>${pct(M.home, 1)}</b><span>永远猜主队赢</span></div><div class="panel"><b>${L.n ? `${L.hit} / ${L.n}` : '—'}</b><span>真实战绩（开赛前存档）</span></div></div>
     <div class="two"><div><section class="panel"><h2>加了什么，准了多少</h2><div class="gain">${M.steps.slice(1).map(s => `<span>${s.name}</span><i class="${s.gain > 10 ? 'hi' : ''}" style="width:${100 * s.gain / top}%" data-tip="${sign(s.gain)} ± ${s.ci}，猜对 ${pct(s.acc, 1)}"></i><b>${sign(s.gain)}</b>`).join('')}</div>
     <p class="note">数字是和"只看球队实力"比，对数损失降了多少（×1000），越大越准。最终模型 = 实力 + 赛程 + 伤病阵容。</p></section>
-    <section class="panel"><h2>要知道的几件事</h2><ul><li>回测覆盖 5 个赛季，预测每个赛季时只用它之前的数据训练。</li><li>回测用的是实际出场名单。换成真实赛前伤病报告（808 场），伤病带来的提升能保留约 77%。</li><li>单场比赛随机性很大，回测里预测分差和实际平均差 10.7 分。</li></ul></section></div>
+    <section class="panel"><h2>要知道的几件事</h2><ul><li>回测覆盖 5 个赛季，预测每个赛季时只用它之前的数据训练。</li><li>回测用的是实际出场名单。换成真实赛前伤病报告（808 场），伤病带来的提升能保留约 ${pct(M.keep)}。</li><li>单场比赛随机性很大，回测里预测分差和实际平均差 10.7 分。</li></ul></section></div>
     <div><section class="panel"><h2>说 70%，真的会赢 70% 吗</h2><svg class="chart" viewBox="-44 -10 366 348" role="img" aria-label="校准图：预测胜率和实际胜率">
       ${[.5, .6, .7, .8, .9, 1].map(v => `<path d="M0 ${S - at(v)}H${S}" stroke="var(--rule)"/><text x="-8" y="${S - at(v) + 4}" text-anchor="end">${pct(v)}</text><text x="${at(v)}" y="${S + 20}" text-anchor="middle">${pct(v)}</text>`).join('')}
       <path d="M0 ${S}L${S} 0" stroke="var(--dim)" stroke-dasharray="5 5"/><path d="M${cal.map(c => `${at(c[0])} ${S - at(c[1])}`).join('L')}" fill="none" stroke="var(--home)" stroke-width="2.5"/>

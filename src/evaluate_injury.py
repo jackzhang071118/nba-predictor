@@ -10,6 +10,7 @@
 用法：python src/evaluate_injury.py（第一次要下载约 160 份报告，几分钟）
 """
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import numpy as np
@@ -57,8 +58,10 @@ def main():
     logs = load_player_logs(seasons=[TEST_SEASON - 1, TEST_SEASON])
     teams = team_name_map(pd.read_csv(RAW_DIR / f"gamelog_{season_str(TEST_SEASON)}.csv"))
     reports, missing = {}, 0
-    for d, day in sched.groupby("d"):
-        path = pregame_report(day.tip.min())
+    tips = sched.groupby("d").tip.min()
+    with ThreadPoolExecutor(8) as ex:      # 报告要一份份试，并行快很多
+        paths = list(ex.map(pregame_report, tips))
+    for d, path in zip(tips.index, paths):
         if path is None:
             missing += 1
             continue

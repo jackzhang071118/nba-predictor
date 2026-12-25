@@ -3,5 +3,18 @@ __pycache__/
 *.pyc
 .DS_Store
 # 从 NBA 官方接口拉的数据和中间结果，用 src/fetch*.py 重新生成
-data/raw/
-data/processed/
+# 例外：GitHub 自动更新要用到的那几份（官方接口在云服务器上连不上）
+data/raw/*
+!data/raw/gamelog_*.csv
+!data/raw/schedule_*.csv
+!data/raw/players/
+data/raw/players/*
+!data/raw/players/playerlog_2025-26.csv
+!data/raw/players/playerlog_2026-27.csv
+!data/raw/players/defense_2025-26.csv
+!data/raw/style/
+data/raw/style/*
+!data/raw/style/shots_2025-26.csv
+!data/raw/style/shots_2026-27.csv
+data/processed/*
+!data/processed/team_styles.csv

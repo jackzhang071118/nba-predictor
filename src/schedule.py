@@ -1,15 +1,28 @@
 """本赛季赛程（包括还没打的比赛），predict.py 和网页共用。"""
+import os
+
 import pandas as pd
 
-from config import CURRENT_SEASON, season_str
+from config import CURRENT_SEASON, RAW_DIR, season_str
+
+SCHEDULE_PATH = RAW_DIR / f"schedule_{season_str(CURRENT_SEASON)}.csv"
 
 
 def load_schedule() -> pd.DataFrame:
-    """整个赛季的常规赛赛程，加一列 d = 比赛日期（美国东部时间）。"""
+    """整个赛季的常规赛赛程，加一列 d = 比赛日期（美国东部时间）。
+    环境变量 NBA_SOURCE=espn 时（GitHub 自动更新），读 fetch_espn.py 更新好的本地赛程，不连 stats.nba.com。"""
+    if os.environ.get("NBA_SOURCE") == "espn":
+        sched = pd.read_csv(SCHEDULE_PATH, dtype={"gameId": str})
+        sched["d"] = pd.to_datetime(sched.d).dt.date
+        return sched[sched.gameStatus != 0]          # 0 = 延期，等 ESPN 给出新日期
     from nba_api.stats.endpoints import scheduleleaguev2
     sched = scheduleleaguev2.ScheduleLeagueV2(season=season_str(CURRENT_SEASON), timeout=60).get_data_frames()[0]
     sched["d"] = pd.to_datetime(sched.gameDate, format="%m/%d/%Y %H:%M:%S").dt.date
-    return sched[sched.gameId.str.startswith("002")].copy()
+    sched = sched[sched.gameId.str.startswith("002")].copy()
+    keep = ["gameId", "d", "gameDateTimeUTC", "gameStatus", "gameStatusText", "isNeutral"]
+    sched[keep + [f"{x}Team_{c}" for x in ("home", "away") for c in ("teamId", "teamTricode", "score")]].to_csv(
+        SCHEDULE_PATH, index=False)
+    return sched
 
 
 def day_games(sched: pd.DataFrame, date) -> pd.DataFrame:

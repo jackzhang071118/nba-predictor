@@ -25,7 +25,8 @@ STATUS_ZH = {"Out": "缺阵", "Doubtful": "大概率缺阵", "Questionable": "�
              "Available": "可以出战"}
 
 _DATE = re.compile(r"^(\d{2}/\d{2}/\d{4})\s+")
-_TIME_MATCHUP = re.compile(r"^\d{2}:\d{2}\(ET\)\s+([A-Z]{3}@[A-Z]{3})\s*")
+# 同一时间开打的第二场起，报告不再重复写时间，所以时间可有可无
+_TIME_MATCHUP = re.compile(r"^(?:\d{2}:\d{2}\(ET\)\s+)?([A-Z]{3}@[A-Z]{3})\s*")
 _PLAYER = re.compile(r"^([^\s,]+,[^\s]+)\s+(Out|Questionable|Doubtful|Probable|Available)\b\s*(.*)$")
 
 
@@ -71,10 +72,14 @@ def parse(path, team_names: dict) -> pd.DataFrame:
 
     with pdfplumber.open(path) as pdf:
         lines = "\n".join(p.extract_text() or "" for p in pdf.pages).split("\n")
-    rows, date, matchup, team = [], None, None, None
+    rows, date, matchup, team, ahead = [], None, None, None, ""
     for line in lines:
         line = line.strip()
         if not line or line.startswith(("Injury Report:", "GameDate", "Page")):
+            continue
+        # 原因太长会折行：前半截在球员上面一行，后半截在下面一行
+        if line.startswith("Injury/Illness"):
+            ahead = line
             continue
         if m := _DATE.match(line):
             date, line = pd.to_datetime(m.group(1)), line[m.end():]
@@ -85,8 +90,45 @@ def parse(path, team_names: dict) -> pd.DataFrame:
             team, line = team_names[norm(first)], line[len(first):].strip()
         if m := _PLAYER.match(line):
             rows.append({"GAME_DATE": date, "MATCHUP": matchup, "TEAM_ID": team, "NAME": m.group(1),
-                         "KEY": norm(m.group(1)), "STATUS": m.group(2), "REASON": m.group(3)})
+                         "KEY": norm(m.group(1)), "STATUS": m.group(2), "REASON": m.group(3) or ahead})
+            ahead = ""
+        elif rows and line and "NOTYETSUBMITTED" not in line:
+            rows[-1]["REASON"] += line
     return pd.DataFrame(rows)
+
+
+# 原因翻成中文：左右 + 部位 + 伤情（按顺序找第一个对上的）
+_PARTS = [("achilles", "跟腱"), ("hamstring", "腿筋"), ("quad", "股四头肌"), ("adductor", "内收肌"), ("groin", "腹股沟"),
+          ("acl", "膝前十字韧带"), ("mcl", "膝内侧韧带"), ("meniscus", "膝半月板"), ("patella", "髌腱"), ("knee", "膝"),
+          ("ankle", "脚踝"), ("calf", "小腿"), ("plantar", "足底筋膜"), ("metatarsal", "跖骨"), ("metacarpal", "掌骨"),
+          ("toe", "脚趾"), ("heel", "脚跟"), ("foot", "脚"), ("tibia", "胫骨"), ("fibula", "腓骨"), ("shin", "胫骨"),
+          ("rotator", "肩袖"), ("shoulder", "肩"), ("elbow", "肘"), ("wrist", "手腕"), ("thumb", "拇指"), ("finger", "手指"),
+          ("hand", "手"), ("hip", "髋"), ("sciatica", "坐骨神经"), ("back", "背"), ("lumbar", "腰椎"), ("neck", "颈"),
+          ("cervical", "颈"), ("oblique", "腹斜肌"), ("pubalgia", "腹股沟"), ("abdom", "腹部"), ("pectoral", "胸肌"),
+          ("rib", "肋骨"), ("concussion", "脑震荡"), ("nasal", "鼻骨"), ("orbital", "眼眶"), ("face", "面部"), ("eye", "眼"),
+          ("wisdom", "智齿"), ("thigh", "大腿"), ("leg", "腿")]
+_KINDS = [("surgery", "手术"), ("repair", "手术"), ("arthroscopy", "手术"), ("fracture", "骨折"), ("rupture", "撕裂"),
+          ("tear", "撕裂"), ("torn", "撕裂"), ("sprain", "扭伤"), ("strain", "拉伤"), ("contusion", "挫伤"), ("bruise", "挫伤"),
+          ("tendin", "肌腱炎"), ("fasciitis", "炎"), ("inflammation", "发炎"), ("spasm", "痉挛"), ("soreness", "酸痛"),
+          ("tightness", "发紧"), ("impingement", "撞击"), ("management", "伤病管理"), ("recovery", "恢复中")]
+_OTHER = [("gleague", "发展联盟"), ("notwithteam", "没有随队"), ("personal", "个人原因"), ("suspension", "禁赛"),
+          ("rest", "轮休"), ("coach", "教练决定"), ("trade", "交易"), ("illnessillness", "生病")]
+
+
+def reason_zh(reason: str) -> str:
+    t = re.sub(r"[^a-z0-9]", "", reason.lower())
+    for k, zh in _OTHER:
+        if t.startswith(k) or (k == "illnessillness" and t.endswith(k)):
+            return zh
+    t = t.removeprefix("injuryillness")
+    find = lambda table: next((zh for k, zh in table if k in t), "")  # noqa: E731
+    part, kind = find(_PARTS), find(_KINDS)
+    side = "左" if "left" in t else "右" if "right" in t else ""
+    if not part:
+        return kind
+    if part.endswith("腱") and kind == "肌腱炎":
+        kind = "炎"
+    return side + part + (kind or ("" if part == "脑震荡" else "伤"))
 
 
 def attach_player_ids(report: pd.DataFrame, logs: pd.DataFrame) -> pd.DataFrame:
@@ -116,6 +158,33 @@ def load_report(logs: pd.DataFrame):
     raw = pd.read_csv(RAW_DIR / f"gamelog_{season_str(CURRENT_SEASON)}.csv")
     rep = parse(path, team_name_map(raw))
     return (attach_player_ids(rep, logs) if len(rep) else rep), path.name
+
+
+def recent_reports(logs: pd.DataFrame, days: int = 6) -> pd.DataFrame:
+    """每队最近一次出现在报告里的名单（官方报告一般只有当天和第二天的比赛）。只用来显示，不改胜率：
+    用 2025-26 回测过，拿旧报告推后面的比赛，并不比按全员能上场算更准。"""
+    from config import CURRENT_SEASON, season_str
+    teams = team_name_map(pd.read_csv(RAW_DIR / f"gamelog_{season_str(CURRENT_SEASON)}.csv"))
+    now, found = datetime.now(ZoneInfo("America/New_York")), []
+    seen = set()
+    for i in range(days):
+        end = now if i == 0 else (now - timedelta(days=i)).replace(hour=23, minute=45)
+        path = download_latest(end, 30 if i == 0 else 3)
+        rep = parse(path, teams) if path else pd.DataFrame()
+        if len(rep):
+            rep = rep[~rep.TEAM_ID.isin(seen)]
+            rep = rep[rep.GAME_DATE == rep.groupby("TEAM_ID").GAME_DATE.transform("max")]
+            found.append(rep)
+            seen |= set(rep.TEAM_ID)
+        if len(seen) == len(teams):
+            break
+    return attach_player_ids(pd.concat(found, ignore_index=True), logs) if found else pd.DataFrame()
+
+
+def report_time(name: str | None) -> str | None:
+    """'Injury-Report_2026-12-24_10_15PM.pdf' → '12/24 10:15 PM'（美东）。"""
+    m = re.search(r"_\d{4}-(\d\d)-(\d\d)_(\d\d)_(\d\d)([AP]M)", name or "")
+    return f"{int(m[1])}/{int(m[2])} {int(m[3])}:{m[4]} {m[5]}" if m else None
 
 
 if __name__ == "__main__":

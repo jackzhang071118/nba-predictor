@@ -4,11 +4,15 @@
 30 队的能力值和数据、任意两队的平均分差和总分、回测和真实战绩。
 
 用法：
-    python src/export_site.py            # 先跑 predict.py --refresh 更新数据
+    python src/export_site.py                # 先跑 predict.py --refresh 更新数据
+    python src/export_site.py --if-changed   # 预测、伤病、比分都没变，而且网站 3 小时内更新过，就不写文件
 """
+import argparse
 import json
+import os
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -16,6 +20,7 @@ import pandas as pd
 import api
 import track
 from config import CURRENT_SEASON, RESULTS_DIR, ROOT, season_str
+from injury import STATUS_ZH, reason_zh, report_time
 from predict import typical_margin
 from schedule import load_schedule
 
@@ -34,8 +39,17 @@ def r(x, n=1):
     return None if x is None or pd.isna(x) else round(float(x), n)
 
 
-def injuries(t):
-    return [[x["球员"], x["状态"], r(x["影响（分）"])] for _, x in t.iterrows()]
+def injuries(ctx, g):
+    """两队的伤病名单 [客, 主]：每人 [名字, 状态, 原因, 场均分钟, 影响几分]；src = 名单来自哪天的报告；cov = 是不是这场的。"""
+    out = {"inj": [], "src": [], "cov": []}
+    for side in ("away", "home"):
+        t, source, covered = ctx.pr.injury_list(g[f"{side}_id"], g["date"])
+        eff = dict(zip(g[f"injuries_{side}"]["球员"], g[f"injuries_{side}"]["影响（分）"]))
+        out["inj"].append([[x.PLAYER_NAME, STATUS_ZH[x.STATUS], reason_zh(x.REASON), r(x.MPG, 0),
+                            r(eff.get(x.PLAYER_NAME)) if covered else None] for x in t.itertuples()])
+        out["src"].append(str(source) if source else None)
+        out["cov"].append(bool(covered))
+    return out
 
 
 def margin_hist(margin):
@@ -51,7 +65,7 @@ def new_game(ctx, g, sg):
     out = {"id": sg.gameId, "away": g["away"], "home": g["home"], "utc": sg.gameDateTimeUTC, "neutral": bool(g["neutral"]),
            "p": r(g["p_final"], 4), "pts": [r(g["away_pts"]), r(g["home_pts"])], "m": r(g["mean_margin"], 2),
            "t": r(g["exp_home_pts"] + g["exp_away_pts"]), "b2b": [g["b2b_away"], g["b2b_home"]],
-           "inj": [injuries(g["injuries_away"]), injuries(g["injuries_home"])],
+           **injuries(ctx, g),
            "detail": {"pf": r(g["p_formula"], 3), "pe": r(g["p_elo"], 3), "covered": bool(g["covered_home"] and g["covered_away"]),
                       "adj": [r(g["lineup_away"]), r(g["lineup_home"])]}}
     if sim:
@@ -100,8 +114,9 @@ def build_days(ctx, sched):
             continue
         g = logged_game(row, by_id[row.GAME_ID], sigma)
         prev = old.get(row.GAME_ID, {})
-        for k in ("b2b", "inj", "neutral"):                    # 开打前导出过的标签和伤病接着用
-            g[k] = prev.get(k, g[k])
+        for k in ("b2b", "inj", "src", "cov", "neutral"):      # 开打前导出过的标签和伤病接着用
+            if k in prev:
+                g[k] = prev[k]
         if "detail" in prev and row.GAME_DATE >= str(today - timedelta(days=KEEP_DETAIL)):
             g["detail"] = prev["detail"]
         days.setdefault(row.GAME_DATE, []).append(g)
@@ -170,20 +185,46 @@ def build_model(live):
     if len(s):
         t = s.loc["合计"]
         rec = {"n": int(t.场数), "hit": int(t.猜对), "exp": r(t.预期猜对), "err": r(t.分差误差)}
-    return {"n": len(rp), "home": r(y.mean(), 4), "steps": steps, "calib": calib, "live": rec}
+    keep = re.search(r"^\| 赛前伤病报告 .*\| +([\d.]+) \|$", (RESULTS_DIR / "injury_report_check.md").read_text(), re.M)
+    return {"n": len(rp), "keep": r(float(keep[1]), 2), "home": r(y.mean(), 4), "steps": steps, "calib": calib, "live": rec}
+
+
+def check_injuries(days):
+    """自动更新时的保险：今天下午 1 点以后，还没打的比赛一支队的伤病报告都没有，多半是报告格式变了，停下来不发布。"""
+    now = datetime.now(ZoneInfo("America/New_York"))
+    left = [g for d in days if d["date"] == str(now.date()) for g in d["games"] if "actual" not in g and "cov" in g]
+    if os.environ.get("NBA_SOURCE") == "espn" and now.hour >= 13 and left and not any(any(g["cov"]) for g in left):
+        raise SystemExit("今天的比赛一支队的伤病报告都没读到，先不更新网站。检查 src/injury.py")
+
+
+def unchanged(new) -> bool:
+    if not OUT.exists():
+        return False
+    old = json.loads(OUT.read_text())
+    age = pd.Timestamp(new["updated"]) - pd.Timestamp(old["updated"])
+    strip = lambda d: {k: v for k, v in json.loads(json.dumps(d)).items() if k not in ("updated", "report")}  # noqa: E731
+    return age < pd.Timedelta(hours=3) and strip(old) == strip(new)
 
 
 def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--if-changed", action="store_true")
+    args = p.parse_args()
     ctx, sched = api.load_context(), load_schedule()
     hist, info = ctx.all_styles, ctx.style_info
     days = build_days(ctx, sched)
+    check_injuries(days)
     data = {
+        "report": report_time(ctx.pr.report_name()),
         "updated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ"), "season": season_str(CURRENT_SEASON),
         "through": str(ctx.pr.last_date.date()), "sigma": r(ctx.pr.final["sigma"], 2), "totalSd": api.TOTAL_SD,
         "days": days, "teams": build_teams(ctx), "pairs": build_pairs(ctx), "model": build_model(track.load()),
         "map": {"axes": info["map_axes"], "clusters": {c["id"]: c["name"] for c in info["clusters"]},
                 "hist": [[r(a, 2), r(b, 2)] for (s, _), a, b in zip(hist.index, hist.MAP_X, hist.MAP_Y) if s < CURRENT_SEASON]},
     }
+    if args.if_changed and unchanged(data):
+        print("和网站上的一样，不用更新")
+        return
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
     n = sum(len(d["games"]) for d in days)

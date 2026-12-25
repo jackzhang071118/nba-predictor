@@ -12,6 +12,7 @@
 """
 import argparse
 import json
+import os
 import pickle
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -30,7 +31,10 @@ from ratings import RatingParams, current_ratings
 def refresh():
     from fetch import fetch_season
     print(f"重新拉取 {season_str(CURRENT_SEASON)} 赛季数据 ...")
-    fetch_season(CURRENT_SEASON).to_csv(RAW_DIR / f"gamelog_{season_str(CURRENT_SEASON)}.csv", index=False)
+    df = fetch_season(CURRENT_SEASON)
+    # 只收昨天及以前的：当天早场先收进来的话，晚上的比赛就会被当成"已经过去的一天"，丢掉伤病调整
+    df = df[df.GAME_DATE < str(datetime.now(ZoneInfo("America/New_York")).date())]
+    df.to_csv(RAW_DIR / f"gamelog_{season_str(CURRENT_SEASON)}.csv", index=False)
     tg, g = build_all()
     tg.to_csv(PROCESSED_DIR / "team_games.csv", index=False)
     g.to_csv(PROCESSED_DIR / "games.csv", index=False)
@@ -153,10 +157,13 @@ class Predictor:
             try:
                 report, name = load_report(logs)
             except Exception as e:          # 报告下载或解析出问题，不影响其他预测
+                if os.environ.get("NBA_SOURCE") == "espn":
+                    raise                    # 自动更新时宁可停下，也不能把网站换成没算伤病的预测
                 print(f"（伤病报告读取失败：{e}）")
                 report, name = pd.DataFrame(), None
             names = logs.drop_duplicates("PLAYER_ID", keep="last").set_index("PLAYER_ID").PLAYER_NAME
             self._lu = (tracker, report, name, names)
+            self._logs = logs
         return self._lu
 
     def lineup(self, tid, date):
@@ -177,6 +184,25 @@ class Predictor:
             detail = pd.DataFrame(columns=["NAME", "STATUS", "影响"])
         covered = len(report) > 0 and ((report.TEAM_ID == tid) & (report.GAME_DATE == date)).any()
         return adj, detail, covered
+
+    def injury_list(self, tid, date):
+        """给网站显示的伤病名单。返回 (表, 名单来自哪天比赛的报告, 是不是这场的官方报告)。
+        官方报告还没覆盖这场时，用这队最近一次报告里的名单（只显示，没有算进胜率）。"""
+        from injury import recent_reports
+        tracker, report, _, names = self._lineups()
+        date = pd.Timestamp(date)
+        t = report[(report.TEAM_ID == tid) & (report.GAME_DATE == date)] if len(report) else report
+        covered = len(t) > 0
+        if not covered:
+            if not hasattr(self, "_recent"):
+                self._recent = recent_reports(self._logs)
+            t = self._recent[self._recent.TEAM_ID == tid] if len(self._recent) else self._recent
+        if t.empty:
+            return t, None, False
+        source = t.GAME_DATE.iloc[0].date()
+        t = t[(t.STATUS != "Available") & ~t.REASON.str.startswith("GLeague") & t.PLAYER_ID.notna()]
+        t = t.assign(MPG=[tracker.usual_minutes(p) for p in t.PLAYER_ID])
+        return t.sort_values("MPG", ascending=False), source, covered
 
     def report_name(self):
         return self._lineups()[2]
