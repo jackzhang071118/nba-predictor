@@ -5,7 +5,7 @@ on:
     - cron: "7,37 15-23 * * *"     # 美东（冬令时）10:07 – 18:37
     - cron: "7,37 0-3 * * *"       # 美东 19:07 – 22:37
     - cron: "23 10 * * *"          # 美东 5:23，收前一晚的比赛结果
-  workflow_dispatch:               # 也可以在 Actions 页面手动跑
+  workflow_dispatch:               # 也可以在 Actions 页面手动跑（一定会发布）
 
 permissions:
   contents: write
@@ -33,7 +33,7 @@ jobs:
       - name: 补上最新比赛
         run: python src/fetch_espn.py
       - name: 读伤病报告，重新预测
-        run: python src/export_site.py --if-changed
+        run: python src/export_site.py ${{ github.event_name == 'schedule' && '--if-changed' || '' }}
       - name: 有变化就发布
         run: |
           if git diff --quiet docs/data.json; then echo "没有变化"; exit 0; fi
